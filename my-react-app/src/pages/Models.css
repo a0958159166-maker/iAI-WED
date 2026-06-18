@@ -4,6 +4,8 @@
 * { margin: 0; padding: 0; box-sizing: border-box; }
 .models-page-body { 
     width: 100%; min-height: 100vh; 
+    display: flex;
+    flex-direction: column;
     
     /* 🎯 基礎底色對齊教學中心 */
     background: #2a2929 !important; 
@@ -80,7 +82,7 @@
 /* ==========================================================================
    4. 模型主面板網格與過濾器 (🔒 卡片設計完全不變)
    ========================================================================== */
-.models-main-container { max-width: 1200px; margin: 0 auto; padding: 0 24px 60px; }
+.models-main-container { max-width: 1200px; margin: 0 auto; padding: 0 24px 60px; flex-grow: 1; }
 .page-header { margin-bottom: 40px; text-align: center; }
 .page-header h1 { font-size: 34px; font-weight: 800; background: linear-gradient(135deg, #fff 40%, #a1a1a6 100%); -webkit-background-clip: text; -webkit-text-fill-color: transparent; margin-bottom: 10px; }
 .page-header p { color: #aaaaab; font-size: 15px; }
@@ -109,7 +111,8 @@
 .tech-desc { color: #aaaaab; font-size: 13px; line-height: 1.5; flex-grow: 1; margin-bottom: 16px; text-align: left; }
 .model-chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .chip { font-size: 11px; background: rgba(255, 255, 255, 0.04); border: 1px solid rgba(255, 255, 255, 0.06); padding: 3px 6px; border-radius: 6px; color: #aaaaab; }
-.tech-btn { display: flex; justify-content: center; align-items: center; padding: 10px; background: rgba(255, 255, 255, 0.03); border-radius: 12px; color: #aaaaab; font-weight: 600; font-size: 13px; margin-top: 16px; border: 1px solid rgba(255, 255, 255, 0.05); }
+.model-card-action-row { display: flex; margin-top: 16px; }
+.tech-btn { display: flex; justify-content: center; align-items: center; padding: 10px; background: rgba(255, 255, 255, 0.03); border-radius: 12px; color: #aaaaab; font-weight: 600; font-size: 13px; border: 1px solid rgba(255, 255, 255, 0.05); }
 .tech-card:hover .tech-btn { background: rgba(255, 107, 0, 0.1); border-color: rgba(255, 107, 0, 0.2); color: #FF6B00; }
 .no-results { grid-column: 1 / -1; text-align: center; color: #aaaaab; padding: 40px; }
 

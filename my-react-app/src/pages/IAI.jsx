@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useState, useCallback, useLayoutEffect, useRef } from 'react';
 import { GoogleLogin } from '@react-oauth/google';
 import './IAI.css';
 import { Link, useNavigate } from 'react-router-dom';
@@ -11,6 +11,8 @@ const ADMIN_EMAILS = [
 
 const API_BASE_URL = '/iaibackend/api/announcements';
 const AUTH_API_URL = '/iaibackend/api/auth/google';
+const VIDEOS_API_URL = '/iaibackend/api/videos';
+const VIDEOS_AUTH_TOKEN = 'GlsuZvU7H9ZEo7HPH56iWz7PoTldCG4b'; // 與教學中心頁面（Setting.jsx）共用同一組後端認證 token
 
 function IAI() {
   const navigate = useNavigate();
@@ -31,6 +33,57 @@ function IAI() {
   const [announcements, setAnnouncements] = useState([]);
   const [annLoading, setAnnLoading] = useState(true);
 
+  // 🎬 教學中心卡片：最新影片（取自後端 /api/videos，id 最大者視為最新）
+  const [latestVideo, setLatestVideo] = useState(null);
+  const [videoLoading, setVideoLoading] = useState(true);
+
+  // 🧭 新手教學引導（Onboarding Tour）狀態
+  const [isTourActive, setIsTourActive] = useState(false);
+  const [currentTourStep, setCurrentTourStep] = useState(0);
+  const [spotlightRect, setSpotlightRect] = useState(null); // { top, left, width, height }
+  const [tourCardStyle, setTourCardStyle] = useState(null); // 卡片定位，null 時不渲染
+  const featureStepsRef = useRef(null); // 🎯「取得 API KEY / 教學中心」雙卡片區 ref
+  const tourCardRef = useRef(null); // 🎯 教學卡片本體 ref，用來量測其真實渲染高度，避免用猜測值導致卡片溢出視窗
+
+  // 🚌 新手引導步驟定義
+  const tourSteps = [
+    {
+      title: '👋 歡迎來到高科 iAI',
+      content: '這裡是高科大專屬的智慧校園入口！讓我們花一點時間，快速認識首頁的幾個重要功能。',
+      position: 'center'
+    },
+    {
+      element: '#globalNavbar .logo-container',
+      title: '🏠 隨時回到首頁',
+      content: '點擊左上角的 Logo，無論瀏覽到哪個頁面都能快速返回首頁。',
+      position: 'bottom'
+    },
+    {
+      element: '#searchContainer',
+      title: '🔍 智慧搜尋與語音輸入',
+      content: '輸入關鍵字即可快速搜尋頁面內容與公告，點擊右側麥克風還能直接用語音查詢！',
+      position: 'bottom'
+    },
+    {
+      element: '.btn-google-login, .user-avatar-container-dropdown',
+      title: '👤 Google 帳號登入',
+      content: '使用高科大 Google 帳號登入後，即可一鍵申請 API KEY、同步個人頭像並使用完整服務。',
+      position: 'left'
+    },
+    {
+      elementRef: 'featureSteps', // 使用 ref 精準定位，避免 CSS selector 失效
+      title: '🚀 兩步驟快速上手',
+      content: '只要「取得 API KEY」並前往「教學中心」閱讀圖文指南，就能立即串接強大的 AI 算力資源。',
+      position: 'top'
+    },
+    {
+      element: '.footer-nav',
+      title: '📎 頁尾快速連結',
+      content: '頁尾整理了如何開始、資源連結、服務入口與公告中心等捷徑，需要時隨時可以回來查看。',
+      position: 'top'
+    }
+  ];
+
   const fetchAnnouncements = useCallback(async () => {
     try {
       setAnnLoading(true);
@@ -43,6 +96,46 @@ function IAI() {
       console.error('取得公告 API 失敗，詳細原因：', error.message, error);
     } finally {
       setAnnLoading(false);
+    }
+  }, []);
+
+  // 🎬 從後端取得影片清單，挑出 id 最大（最新新增）的一支顯示在教學中心卡片
+  const fetchLatestVideo = useCallback(async () => {
+    try {
+      setVideoLoading(true);
+      const res = await fetch(VIDEOS_API_URL, {
+        method: 'GET',
+        headers: {
+          'accept': 'application/json',
+          'authentication': VIDEOS_AUTH_TOKEN
+        }
+      });
+      if (!res.ok) throw new Error(`HTTP 錯誤狀態碼: ${res.status}`);
+      const data = await res.json();
+
+      if (Array.isArray(data) && data.length > 0) {
+        const newest = data.reduce((a, b) => (Number(b.id) > Number(a.id) ? b : a));
+
+        const ytId =
+          newest.youtube_id ||
+          newest.youtube_url?.match(
+            /(?:youtu\.be\/|youtube\.com\/(?:embed\/|v\/|watch\?v=|watch\?.+&v=))([^\s&?/]+)/
+          )?.[1] ||
+          null;
+
+        setLatestVideo({
+          title: newest.title || '未命名教學影片',
+          cover: ytId ? `https://img.youtube.com/vi/${ytId}/hqdefault.jpg` : null,
+          url: newest.youtube_url || (ytId ? `https://www.youtube.com/watch?v=${ytId}` : '/setting')
+        });
+      } else {
+        setLatestVideo(null);
+      }
+    } catch (error) {
+      console.error('取得最新影片失敗，詳細原因：', error.message, error);
+      setLatestVideo(null);
+    } finally {
+      setVideoLoading(false);
     }
   }, []);
 
@@ -62,7 +155,225 @@ function IAI() {
     }
 
     fetchAnnouncements();
-  }, [fetchAnnouncements]);
+    fetchLatestVideo();
+
+    // 🧭 自動偵測是否需要啟動新手教學（僅首次訪問時）
+    const isTourCompleted = localStorage.getItem('iai_home_tour_completed');
+    if (!isTourCompleted) {
+      setTimeout(() => {
+        setCurrentTourStep(0);
+        setIsTourActive(true);
+      }, 1200); // 延遲等待首頁進場動畫與滾動還原後再優雅滑入
+    }
+  }, [fetchAnnouncements, fetchLatestVideo]);
+
+  // 🔒 教學啟動時鎖定整頁畫面，避免使用者捲動造成 spotlight 與目標元素錯位
+  useEffect(() => {
+    if (isTourActive) {
+      const originalOverflow = document.body.style.overflow;
+      const originalPaddingRight = document.body.style.paddingRight;
+
+      const scrollBarWidth = window.innerWidth - document.documentElement.clientWidth;
+      document.body.style.overflow = 'hidden';
+      if (scrollBarWidth > 0) {
+        document.body.style.paddingRight = `${scrollBarWidth}px`;
+      }
+
+      return () => {
+        document.body.style.overflow = originalOverflow;
+        document.body.style.paddingRight = originalPaddingRight;
+      };
+    }
+  }, [isTourActive]);
+
+  // 🎛️ 步驟切換時，等畫面捲動靜止後量測目標位置 → 暫時隱藏渲染卡片量出真實高度 → 算出不會溢出視窗的最終位置
+  useLayoutEffect(() => {
+    if (!isTourActive) return;
+
+    const CARD_W = 380;
+    const GAP = 16;
+    const PAD = 10;
+    const EDGE = 12; // 卡片與視窗邊緣的最小安全距離
+    const refMap = { featureSteps: featureStepsRef };
+
+    // 切換步驟先清空，舊卡片消失
+    setSpotlightRect(null);
+    setTourCardStyle(null);
+
+    const step = tourSteps[currentTourStep];
+    if (!step) return;
+
+    // 🌟 整體歡迎畫面：不聚焦任何元素，卡片置中顯示，沒有聚光燈挖洞
+    if (step.position === 'center') {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      const timer = setTimeout(() => {
+        setTourCardStyle({
+          top: '50%',
+          left: '50%',
+          transform: 'translate(-50%, -50%)',
+          width: CARD_W,
+        });
+      }, 300);
+      return () => clearTimeout(timer);
+    }
+
+    let element = null;
+    if (step.elementRef && refMap[step.elementRef]?.current) {
+      element = refMap[step.elementRef].current;
+    } else if (step.element) {
+      element = document.querySelector(step.element);
+    }
+
+    if (!element) {
+      setTourCardStyle({ bottom: 36, left: '50%', transform: 'translateX(-50%)', width: CARD_W });
+      return;
+    }
+
+    element.scrollIntoView({ behavior: 'smooth', block: 'center' });
+
+    // 不用固定的猜測等待時間（不同瀏覽器/頁面高度耗時不同），
+    // 改成監聽 scroll 事件，偵測到真正停止捲動（一段時間內沒有新的 scroll 事件）才量測。
+    let settleTimer = null;
+    let safetyTimer = null;
+    let rafId = null;
+    let measured = false;
+
+    const finalizePosition = (sRect, pos) => {
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      const cx = sRect.left + sRect.width / 2;
+
+      // 🎯 用卡片的真實渲染高度（量到的，不是猜測值）來決定是否放得下、放哪裡
+      const cardEl = tourCardRef.current;
+      const realCardH = cardEl ? cardEl.getBoundingClientRect().height : 0;
+
+      let card = { width: CARD_W };
+
+      const placeHorizontal = () => Math.max(EDGE, Math.min(cx - CARD_W / 2, vw - CARD_W - EDGE));
+
+      if (pos === 'bottom') {
+        let top = sRect.top + sRect.height + GAP;
+        // 若放下方會超出視窗底部，往上收（clamp），確保卡片完整可見
+        top = Math.min(top, vh - realCardH - EDGE);
+        top = Math.max(top, EDGE);
+        card = { ...card, top, left: placeHorizontal() };
+      } else if (pos === 'top') {
+        const availableAbove = sRect.top - GAP;
+        const availableBelow = vh - (sRect.top + sRect.height) - GAP;
+        // 上方空間足夠放下真實高度的卡片 → 貼在上方；否則改放下方
+        if (realCardH > 0 && availableAbove >= realCardH + EDGE) {
+          let top = sRect.top - GAP - realCardH;
+          top = Math.max(top, EDGE);
+          card = { ...card, top, left: placeHorizontal() };
+        } else if (realCardH > 0 && availableBelow >= realCardH + EDGE) {
+          card = { ...card, top: sRect.top + sRect.height + GAP, left: placeHorizontal() };
+        } else {
+          // 上下都不夠完整放下：選空間較大的一側，並 clamp 在視窗內，確保至少不溢出
+          if (availableAbove >= availableBelow) {
+            let top = Math.max(EDGE, sRect.top - GAP - realCardH);
+            card = { ...card, top, left: placeHorizontal() };
+          } else {
+            let top = Math.min(sRect.top + sRect.height + GAP, vh - realCardH - EDGE);
+            top = Math.max(top, EDGE);
+            card = { ...card, top, left: placeHorizontal() };
+          }
+        }
+      } else if (pos === 'right') {
+        let top = Math.max(EDGE, Math.min(sRect.top + sRect.height / 2 - realCardH / 2, vh - realCardH - EDGE));
+        card = { ...card, top, left: sRect.left + sRect.width + GAP };
+      } else if (pos === 'left') {
+        let top = Math.max(EDGE, Math.min(sRect.top + sRect.height / 2 - realCardH / 2, vh - realCardH - EDGE));
+        let left = sRect.left - CARD_W - GAP;
+        if (left < EDGE) {
+          card = { ...card, top: Math.min(sRect.top + sRect.height + GAP, vh - realCardH - EDGE), left: placeHorizontal() };
+        } else {
+          card = { ...card, top, left };
+        }
+      }
+
+      setTourCardStyle(card);
+    };
+
+    const measure = () => {
+      if (measured) return;
+      measured = true;
+      window.removeEventListener('scroll', onScroll, true);
+      clearTimeout(settleTimer);
+      clearTimeout(safetyTimer);
+
+      const rect = element.getBoundingClientRect();
+      const pos = step.position;
+
+      const sRect = {
+        top:    rect.top    - PAD,
+        left:   rect.left   - PAD,
+        width:  rect.width  + PAD * 2,
+        height: rect.height + PAD * 2,
+      };
+
+      setSpotlightRect(sRect);
+
+      // 第一階段：先把卡片渲染在視窗內但隱藏，純粹是為了量出真實高度
+      // （fixed 定位 + visibility:hidden 不影響佈局流，可放心拿任意暫定座標）
+      setTourCardStyle({ width: CARD_W, top: 0, left: 0, visibility: 'hidden' });
+
+      // 第二階段：等隱藏卡片完成渲染後（下一個 frame）量測真實高度，再算出最終位置並顯示
+      rafId = requestAnimationFrame(() => {
+        rafId = requestAnimationFrame(() => {
+          finalizePosition(sRect, pos);
+        });
+      });
+    };
+
+    const onScroll = () => {
+      clearTimeout(settleTimer);
+      // 持續捲動中，每次捲動事件都重新倒數；停止捲動 150ms 後才視為靜止
+      settleTimer = setTimeout(measure, 150);
+    };
+
+    window.addEventListener('scroll', onScroll, true);
+    // 初始也排一次倒數，因為 smooth scroll 開始時可能尚未觸發第一個 scroll 事件
+    settleTimer = setTimeout(measure, 150);
+    // 安全網：萬一完全沒有捲動（元素已在可視範圍內、不會觸發 scroll 事件），最長 1000ms 後強制量測一次
+    safetyTimer = setTimeout(measure, 1000);
+
+    return () => {
+      window.removeEventListener('scroll', onScroll, true);
+      clearTimeout(settleTimer);
+      clearTimeout(safetyTimer);
+      if (rafId) cancelAnimationFrame(rafId);
+    };
+  }, [currentTourStep, isTourActive]);
+
+  const handleNextTour = () => {
+    if (currentTourStep < tourSteps.length - 1) {
+      setCurrentTourStep(prev => prev + 1);
+    } else {
+      handleCloseTour();
+    }
+  };
+
+  const handlePrevTour = () => {
+    if (currentTourStep > 0) {
+      setCurrentTourStep(prev => prev - 1);
+    }
+  };
+
+  const handleCloseTour = () => {
+    setIsTourActive(false);
+    localStorage.setItem('iai_home_tour_completed', 'true');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  // 🔄「重新觀看導覽」：先平滑捲回頁面最上方，待捲動完成後再啟動導覽
+  const handleRestartTour = () => {
+    setIsMobileMenuOpen(false);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+    setTimeout(() => {
+      setCurrentTourStep(0);
+      setIsTourActive(true);
+    }, 500);
+  };
 
   const handleGoogleSuccess = async (credentialResponse) => {
     try {
@@ -517,10 +828,117 @@ function IAI() {
         .btn-user-logout { background: transparent; border: none; color: #EA4335; font-size: 13px; font-weight: 600; padding: 6px 4px; text-align: left; border-radius: 6px; cursor: pointer; transition: background 0.2s; width: 100%; }
         .btn-user-logout:hover { background: rgba(234, 67, 53, 0.1); }
         .specs-marquee-wrapper { overflow: hidden; width: 100%; margin-bottom: 20px; padding: 10px 0; border-top: 1px solid rgba(255,255,255,0.07); border-bottom: 1px solid rgba(255,255,255,0.07); }
-        .specs-marquee-track { display: flex; white-space: nowrap; animation: specsMarquee 22s linear infinite; }
-        .specs-marquee-track span { display: inline-block; font-size: 20px; font-weight: 500; letter-spacing: 0.05em; color: rgba(255, 180, 100, 0.8); }
+        .specs-marquee-track { display: flex; white-space: nowrap; width: max-content; animation: specsMarquee 36s linear infinite; }
+        .specs-marquee-set { display: inline-block; font-size: 20px; font-weight: 500; letter-spacing: 0.05em; color: rgba(255, 180, 100, 0.8); }
         @keyframes specsMarquee { 0% { transform: translateX(0); } 100% { transform: translateX(-50%); } }
+
+        .iai-tour-overlay { position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 99998; pointer-events: none; }
+        .iai-tour-mask-svg { position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 99999; pointer-events: auto; cursor: default; }
+        .iai-tour-spotlight-border { position: fixed; border-radius: 14px; border: 2.5px solid #FF6B00; box-shadow: 0 0 0 1px rgba(255,107,0,0.2), 0 0 20px rgba(255,107,0,0.3); z-index: 100000; transition: all 0.45s cubic-bezier(0.25, 1, 0.5, 1); pointer-events: none; }
+        .iai-tour-card { position: fixed; z-index: 100001; width: 420px; max-width: calc(100vw - 32px); background: linear-gradient(145deg, #1e1e22 0%, #17171a 100%); border: 1px solid rgba(255, 107, 0, 0.5); border-radius: 20px; padding: 0; box-shadow: 0 24px 60px rgba(0,0,0,0.7), 0 0 0 1px rgba(255,107,0,0.1); color: #f5f5f7; font-family: 'Inter', 'Noto Sans TC', sans-serif; animation: tourCardIn 0.3s cubic-bezier(0.16, 1, 0.3, 1) forwards; pointer-events: auto; overflow: hidden; }
+        @keyframes tourCardIn { from { opacity: 0; } to { opacity: 1; } }
+        .iai-tour-card-header { background: linear-gradient(90deg, rgba(255,107,0,0.15) 0%, transparent 100%); border-bottom: 1px solid rgba(255,107,0,0.15); padding: 18px 20px 14px 20px; display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+        .iai-tour-card-header h4 { margin: 0; font-size: 16px; font-weight: 700; color: #fff; line-height: 1.3; flex: 1; }
+        .iai-tour-close-btn { background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.1); color: #aaaaab; width: 28px; height: 28px; border-radius: 8px; cursor: pointer; display: flex; align-items: center; justify-content: center; font-size: 16px; line-height: 1; transition: all 0.2s; flex-shrink: 0; padding: 0; }
+        .iai-tour-close-btn:hover { background: rgba(255,74,74,0.15); border-color: rgba(255,74,74,0.3); color: #ff4a4a; }
+        .iai-tour-card-body { padding: 16px 20px 18px 20px; }
+        .iai-tour-card-body p { margin: 0; font-size: 14px; color: #c0c0c6; line-height: 1.6; text-align: left; }
+        .iai-tour-dots { display: flex; gap: 6px; justify-content: center; margin-bottom: 16px; }
+        .iai-tour-dot { width: 7px; height: 7px; border-radius: 50%; background: rgba(255,255,255,0.15); transition: all 0.3s; cursor: pointer; border: none; padding: 0; }
+        .iai-tour-dot.active { background: #FF6B00; width: 20px; border-radius: 4px; }
+        .iai-tour-dot:hover:not(.active) { background: rgba(255,255,255,0.35); }
+        .iai-tour-card-footer { padding: 0 20px 18px 20px; display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+        .iai-tour-step-label { font-size: 11px; color: #666; font-weight: 600; letter-spacing: 0.5px; text-transform: uppercase; }
+        .iai-tour-btn-group { display: flex; gap: 8px; }
+        .iai-tour-btn { background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.1); color: #ccc; font-size: 12px; font-weight: 600; padding: 8px 16px; border-radius: 10px; cursor: pointer; transition: all 0.2s; white-space: nowrap; }
+        .iai-tour-btn:hover { background: rgba(255,255,255,0.12); color: #fff; }
+        .iai-tour-btn.primary { background: linear-gradient(135deg, #FF6B00 0%, #D35400 100%); border: none; color: #fff; }
+        .iai-tour-btn.primary:hover { transform: translateY(-1px); box-shadow: 0 6px 18px rgba(211,84,0,0.4); }
+        @media(max-width: 480px){ .iai-tour-card { width: calc(100vw - 32px); } }
+
+        .footer-restart-tour-btn { display: inline-flex; align-items: center; gap: 6px; color: #FF8A3D; background: none; border: none; font-size: 15px; cursor: pointer; padding: 0; transition: color var(--t-fast); font-family: inherit; }
+        .footer-restart-tour-btn:hover { color: #fff; }
+        .footer-restart-tour-btn svg { width: 15px; height: 15px; flex-shrink: 0; }
       `}</style>
+
+      {/* 🧭 新手引導核心 DOM 渲染節點區 */}
+      {isTourActive && tourSteps[currentTourStep] && (
+        <div className="iai-tour-overlay">
+          <svg
+            className="iai-tour-mask-svg"
+            style={{ cursor: 'default' }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <defs>
+              <mask id="iai-home-spotlight-mask">
+                <rect x="0" y="0" width="100%" height="100%" fill="white" />
+                {spotlightRect && (
+                  <rect
+                    x={spotlightRect.left}
+                    y={spotlightRect.top}
+                    width={spotlightRect.width}
+                    height={spotlightRect.height}
+                    rx="14"
+                    ry="14"
+                    fill="black"
+                  />
+                )}
+              </mask>
+            </defs>
+            <rect
+              x="0" y="0"
+              width="100%" height="100%"
+              fill="rgba(0,0,0,0.75)"
+              mask="url(#iai-home-spotlight-mask)"
+            />
+          </svg>
+
+          {spotlightRect && (
+            <div
+              className="iai-tour-spotlight-border"
+              style={{
+                top: spotlightRect.top,
+                left: spotlightRect.left,
+                width: spotlightRect.width,
+                height: spotlightRect.height,
+              }}
+            />
+          )}
+
+          {tourCardStyle && (
+          <div ref={tourCardRef} className="iai-tour-card" style={tourCardStyle} onClick={(e) => e.stopPropagation()}>
+            <div className="iai-tour-card-header">
+              <h4>{tourSteps[currentTourStep].title}</h4>
+              <button className="iai-tour-close-btn" onClick={handleCloseTour} title="跳過教學">✕</button>
+            </div>
+            <div className="iai-tour-card-body">
+              <p>{tourSteps[currentTourStep].content}</p>
+            </div>
+            <div className="iai-tour-dots">
+              {tourSteps.map((_, idx) => (
+                <button
+                  key={idx}
+                  className={`iai-tour-dot ${idx === currentTourStep ? 'active' : ''}`}
+                  onClick={() => setCurrentTourStep(idx)}
+                  title={`跳至步驟 ${idx + 1}`}
+                />
+              ))}
+            </div>
+            <div className="iai-tour-card-footer">
+              <span className="iai-tour-step-label">{currentTourStep + 1} / {tourSteps.length}</span>
+              <div className="iai-tour-btn-group">
+                {currentTourStep > 0 && (
+                  <button className="iai-tour-btn" onClick={handlePrevTour}>← 上一步</button>
+                )}
+                <button className="iai-tour-btn primary" onClick={handleNextTour}>
+                  {currentTourStep === tourSteps.length - 1 ? '🎉 完成體驗' : '下一步 →'}
+                </button>
+              </div>
+            </div>
+          </div>
+          )}
+        </div>
+      )}
 
       <nav className="navbar" id="globalNavbar">
           <div className="nav-left">
@@ -685,9 +1103,13 @@ function IAI() {
               <div className="section-container reveal-element" id="revealContainer">
                   
                   <div className="specs-marquee-wrapper">
-                    <div className="specs-marquee-track">
-                      {[...Array(4)].map((_, i) => (
-                        <span key={i}> 感謝鄭富仁大手慨捐贈經費，指定採購搭載 NVIDIA GPU 的協同運算伺服器！&nbsp;&nbsp;&nbsp;✦&nbsp;&nbsp;&nbsp;</span>
+                    <div className="specs-marquee-track" aria-hidden="true">
+                      {[...Array(2)].map((_, i) => (
+                        <span key={i} className="specs-marquee-set">
+                          感謝鄭富仁大手慨捐贈經費，指定採購搭載 NVIDIA GPU 的協同運算伺服器！&nbsp;&nbsp;&nbsp;✦&nbsp;&nbsp;&nbsp;
+                          感謝鄭富仁大手慨捐贈經費，指定採購搭載 NVIDIA GPU 的協同運算伺服器！&nbsp;&nbsp;&nbsp;✦&nbsp;&nbsp;&nbsp;
+                          感謝鄭富仁大手慨捐贈經費，指定採購搭載 NVIDIA GPU 的協同運算伺服器！&nbsp;&nbsp;&nbsp;✦&nbsp;&nbsp;&nbsp;
+                        </span>
                       ))}
                     </div>
                   </div>
@@ -727,6 +1149,7 @@ function IAI() {
                       <div className="header-right"><p>探索高科 iAI 強大算力核心。全面對接尖端語言大模型（LLM）、語音轉譯、多模態影像解析與高維度特徵向量嵌入，為您的校園研究與自動化智慧應用提供即時在線的 AI 節點支援。</p></div>
                   </div>
 
+<div className="bento-outer-frame">
 <div className="bento-grid-container" style={{ display: 'flex', flexDirection: 'column', gap: '24px', width: '100%' }}>
   
   <div className="bento-item news-dashboard" style={{ width: '100%', gridColumn: 'span 12' }}>
@@ -785,7 +1208,7 @@ function IAI() {
     )}
   </div>
 
-  <div style={{ display: 'flex', gap: '24px', width: '100%', flexWrap: 'wrap' }}>
+  <div ref={featureStepsRef} style={{ display: 'flex', gap: '24px', width: '100%', flexWrap: 'wrap' }}>
     
     <div className="bento-item feature-box" style={{ flex: 1, minWidth: '280px' }}>
       <div className="feature-card-top">
@@ -831,6 +1254,37 @@ function IAI() {
       <div className="feature-content">
         <h3>教學中心</h3>
         <p>完整詳細的圖文指南與代碼串接範例，從零開始引導您快速配置環境。</p>
+
+        {videoLoading ? (
+          <div className="latest-video-block">
+            <span className="latest-video-eyebrow">最新影片</span>
+            <div className="latest-video-skeleton"></div>
+          </div>
+        ) : latestVideo ? (
+          <div className="latest-video-block">
+            <span className="latest-video-eyebrow">最新影片</span>
+            <a
+              href={latestVideo.url}
+              target="_blank"
+              rel="noreferrer"
+              className="latest-video-preview"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="latest-video-thumb-wrap">
+                {latestVideo.cover ? (
+                  <img src={latestVideo.cover} alt={latestVideo.title} className="latest-video-thumb" loading="lazy" />
+                ) : (
+                  <div className="latest-video-thumb-fallback"></div>
+                )}
+                <span className="latest-video-play-icon">
+                  <svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"></path></svg>
+                </span>
+              </div>
+              <span className="latest-video-title">{latestVideo.title}</span>
+            </a>
+          </div>
+        ) : null}
+
         <a href="/setting" className="action-link">
           觀看教學 <span className="action-arrow">→</span>
         </a>
@@ -861,6 +1315,7 @@ function IAI() {
   </div>
 </div>
 </div>
+</div>
 </section>
 
 <footer className="site-footer">
@@ -871,7 +1326,10 @@ function IAI() {
     <div className="footer-sub">Nkust API server | Next Gen AI</div>
   </div>
 <nav className="footer-nav">
-  <a href="#">如何開始</a>
+  <button className="footer-restart-tour-btn" onClick={handleRestartTour} title="重新觀看新手導覽">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" strokeLinecap="round" strokeLinejoin="round"/></svg>
+    如何開始
+  </button>
   <a href="#">資源連結</a>
   <a href="#">服務入口</a>
   <Link to="/announcement">公告中心</Link>

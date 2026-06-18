@@ -602,13 +602,13 @@ function Setting() {
         .page-loaded .anim-card:nth-child(5) { animation-delay: 0.62s; }
         .page-loaded .anim-card:nth-child(n+6) { animation-delay: 0.7s; }
 
-        .iai-tour-overlay { position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 99998; pointer-events: auto; }
+        .iai-tour-overlay { position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 99998; pointer-events: none; }
         /* SVG 遮罩層：全畫面暗色，中間挖洞讓目標元素清晰顯示 */
-        .iai-tour-mask-svg { position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 99999; pointer-events: auto; }
+        .iai-tour-mask-svg { position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 99999; pointer-events: auto; cursor: default; }
         /* 橘色外框：疊在挖洞上方，只是邊框不遮擋內容 */
         .iai-tour-spotlight-border { position: fixed; border-radius: 14px; border: 2.5px solid #FF6B00; box-shadow: 0 0 0 1px rgba(255,107,0,0.2), 0 0 20px rgba(255,107,0,0.3); z-index: 100000; transition: all 0.45s cubic-bezier(0.25, 1, 0.5, 1); pointer-events: none; }
-        .iai-tour-card { position: fixed; z-index: 100001; width: 420px; max-width: calc(100vw - 32px); background: linear-gradient(145deg, #1e1e22 0%, #17171a 100%); border: 1px solid rgba(255, 107, 0, 0.5); border-radius: 20px; padding: 0; box-shadow: 0 24px 60px rgba(0,0,0,0.7), 0 0 0 1px rgba(255,107,0,0.1); color: #f5f5f7; font-family: 'Inter', 'Noto Sans TC', sans-serif; animation: tourCardIn 0.3s cubic-bezier(0.16, 1, 0.3, 1); pointer-events: auto; overflow: hidden; }
-        @keyframes tourCardIn { from { opacity: 0; transform: scale(0.95); } to { opacity: 1; transform: scale(1); } }
+        .iai-tour-card { position: fixed; z-index: 100001; width: 420px; max-width: calc(100vw - 32px); background: linear-gradient(145deg, #1e1e22 0%, #17171a 100%); border: 1px solid rgba(255, 107, 0, 0.5); border-radius: 20px; padding: 0; box-shadow: 0 24px 60px rgba(0,0,0,0.7), 0 0 0 1px rgba(255,107,0,0.1); color: #f5f5f7; font-family: 'Inter', 'Noto Sans TC', sans-serif; animation: tourCardIn 0.3s cubic-bezier(0.16, 1, 0.3, 1) forwards; pointer-events: auto; overflow: hidden; }
+        @keyframes tourCardIn { from { opacity: 0; } to { opacity: 1; } }
         .iai-tour-card-header { background: linear-gradient(90deg, rgba(255,107,0,0.15) 0%, transparent 100%); border-bottom: 1px solid rgba(255,107,0,0.15); padding: 18px 20px 14px 20px; display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
         .iai-tour-card-header h4 { margin: 0; font-size: 16px; font-weight: 700; color: #fff; line-height: 1.3; flex: 1; }
         .iai-tour-close-btn { background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.1); color: #aaaaab; width: 28px; height: 28px; border-radius: 8px; cursor: pointer; display: flex; align-items: center; justify-content: center; font-size: 16px; line-height: 1; transition: all 0.2s; flex-shrink: 0; padding: 0; }
@@ -635,8 +635,8 @@ function Setting() {
           {/* ── SVG 遮罩：全畫面暗色 + 中間用 xor 挖洞，讓目標元素完全清晰 ── */}
           <svg
             className="iai-tour-mask-svg"
-            onClick={handleCloseTour}
             style={{ cursor: 'default' }}
+            onClick={(e) => e.stopPropagation()}
           >
             <defs>
               <mask id="iai-spotlight-mask">
